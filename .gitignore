@@ -1,0 +1,27 @@
+# Dependencias y builds
+node_modules/
+dist/
+build/
+.next/
+out/
+coverage/
+*.tsbuildinfo
+
+# Prisma (cliente generado)
+packages/db/src/generated/
+
+# Variables de entorno: nunca se suben (usar .env.example)
+.env
+.env.*
+!.env.example
+
+# Sistema / editores
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json
+.idea/
+
+# Logs
+*.log
+npm-debug.log*
