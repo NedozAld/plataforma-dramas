@@ -77,7 +77,7 @@ async function seedSystem() {
   await prisma.storageProvider.upsert({
     where: { key: LOCAL_STORAGE.key },
     create: { ...LOCAL_STORAGE, isDefault: !existingDefault },
-    update: {},
+    update: { kind: LOCAL_STORAGE.kind, endpoint: LOCAL_STORAGE.endpoint, region: LOCAL_STORAGE.region, bucket: LOCAL_STORAGE.bucket, publicBaseUrl: LOCAL_STORAGE.publicBaseUrl },
   });
   for (const s of SETTINGS) {
     await prisma.setting.upsert({

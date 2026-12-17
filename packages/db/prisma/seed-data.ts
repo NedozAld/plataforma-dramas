@@ -138,13 +138,15 @@ export const SETTINGS: { key: string; value: unknown; isPublic: boolean; descrip
   { key: "maintenance.enabled", value: false, isPublic: true, description: "Modo mantenimiento" },
 ];
 
-// MinIO de docker-compose. Las credenciales van en STORAGE_LOCAL_ACCESS_KEY_ID / _SECRET_ACCESS_KEY.
+// Almacenamiento de desarrollo: disco local servido por la API en /media.
+// En producción se añade un proveedor S3 compatible (Cloudflare R2) con sus credenciales en variables
+// de entorno con el prefijo de credentials_ref.
 export const LOCAL_STORAGE = {
   key: "local",
-  kind: "s3",
-  endpoint: "http://localhost:9000",
-  region: "us-east-1",
-  bucket: "tramia-media",
-  publicBaseUrl: "http://localhost:9000/tramia-media",
+  kind: "local",
+  endpoint: "file://storage",
+  region: null,
+  bucket: "storage",
+  publicBaseUrl: "http://localhost:4000/media",
   credentialsRef: "STORAGE_LOCAL",
 };

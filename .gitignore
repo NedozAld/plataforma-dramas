@@ -28,3 +28,9 @@ npm-debug.log*
 
 # Scripts locales con contraseñas generadas
 infra/local/
+
+# Herramientas locales (Garnet, etc.)
+.tools/
+
+# Archivos subidos en desarrollo
+storage/
