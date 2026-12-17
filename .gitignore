@@ -34,3 +34,7 @@ infra/local/
 
 # Archivos subidos en desarrollo
 storage/
+
+# Next.js
+next-env.d.ts
+*.tsbuildinfo
