@@ -1,0 +1,1153 @@
+// Esquema de la base de datos de Tramia (PostgreSQL).
+// Diseño: docs/03-base-de-datos.md (versión 2).
+//
+// Lo que Prisma no puede expresar (CHECKs, particiones, columna generada de búsqueda,
+// únicos DEFERRABLE, índices por expresión, permisos) está en el SQL de las migraciones.
+// Ver prisma/migrations/README.md antes de crear una migración nueva.
+
+generator client {
+  provider        = "prisma-client"
+  output          = "../src/generated/prisma"
+  previewFeatures = ["partialIndexes"]
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ───────────────────────────── Enumerados ─────────────────────────────
+
+enum UserStatus {
+  pending_verification
+  active
+  suspended
+  deleted
+
+  @@map("user_status")
+}
+
+enum SessionKind {
+  web
+  admin
+  mobile
+
+  @@map("session_kind")
+}
+
+enum AuthTokenPurpose {
+  email_verification
+  password_reset
+
+  @@map("auth_token_purpose")
+}
+
+enum ContentStatus {
+  draft
+  published
+  archived
+
+  @@map("content_status")
+}
+
+enum VideoOrientation {
+  vertical
+  horizontal
+
+  @@map("video_orientation")
+}
+
+enum MaturityRating {
+  all
+  r13 @map("13")
+  r16 @map("16")
+  r18 @map("18")
+
+  @@map("maturity_rating")
+}
+
+enum ImageKind {
+  poster
+  backdrop
+  gallery
+  promo
+
+  @@map("image_kind")
+}
+
+enum MediaKind {
+  image
+  video
+
+  @@map("media_kind")
+}
+
+enum MediaStatus {
+  pending_upload
+  uploaded
+  processing
+  ready
+  failed
+  deleted
+
+  @@map("media_status")
+}
+
+enum MediaFileRole {
+  original
+  hls_master
+  hls_variant
+  image_variant
+  thumbnail
+
+  @@map("media_file_role")
+}
+
+enum ProcessingJobType {
+  probe
+  transcode_hls
+  image_variants
+  thumbnail
+
+  @@map("processing_job_type")
+}
+
+enum JobStatus {
+  queued
+  running
+  succeeded
+  failed
+  cancelled
+
+  @@map("job_status")
+}
+
+enum VideoSourceType {
+  external
+  own
+
+  @@map("video_source_type")
+}
+
+enum VideoFormat {
+  hls
+  mp4
+  dash
+
+  @@map("video_format")
+}
+
+enum ClientPlatform {
+  web
+  ios
+  android
+
+  @@map("client_platform")
+}
+
+enum PlaybackEventType {
+  start
+  first_frame
+  pause
+  resume
+  seek
+  source_error
+  source_switch
+  complete
+  end
+
+  @@map("playback_event_type")
+}
+
+enum StatsPeriod {
+  week
+  month
+
+  @@map("stats_period")
+}
+
+enum AdProviderStatus {
+  draft
+  pending_approval
+  approved
+  suspended
+  disabled
+
+  @@map("ad_provider_status")
+}
+
+enum AdFormat {
+  vast_preroll
+  display
+  native
+  interstitial
+
+  @@map("ad_format")
+}
+
+enum AdPlacementKind {
+  break
+  slot
+
+  @@map("ad_placement_kind")
+}
+
+enum AdCountRule {
+  qualified
+  started
+
+  @@map("ad_count_rule")
+}
+
+enum AdNoFillBehavior {
+  continue
+  fallback_then_continue
+
+  @@map("ad_no_fill_behavior")
+}
+
+enum AdReturnBehavior {
+  new_cycle
+  keep_cycle
+
+  @@map("ad_return_behavior")
+}
+
+enum AdFailureBehavior {
+  retry_next_transition
+  reset
+
+  @@map("ad_failure_behavior")
+}
+
+enum AdBreakStatus {
+  pending
+  completed
+  skipped
+  no_fill
+  error
+  timeout
+  blocked
+  expired
+
+  @@map("ad_break_status")
+}
+
+enum AdEventType {
+  request
+  filled
+  impression
+  start
+  complete
+  skip
+  click
+  no_fill
+  error
+  timeout
+  blocked
+
+  @@map("ad_event_type")
+}
+
+enum ReportSource {
+  api
+  csv
+  manual
+
+  @@map("report_source")
+}
+
+// ───────────────────────────── Usuarios y seguridad ─────────────────────────────
+
+model User {
+  id               String     @id @default(uuid(7)) @db.Uuid
+  email            String     @unique @db.Citext
+  passwordHash     String?    @map("password_hash") // NULL solo en cuentas anonimizadas
+  displayName      String     @map("display_name") @db.VarChar(60)
+  avatarAssetId    String?    @map("avatar_asset_id") @db.Uuid
+  status           UserStatus @default(pending_verification)
+  emailVerifiedAt  DateTime?  @map("email_verified_at") @db.Timestamptz(6)
+  lastLoginAt      DateTime?  @map("last_login_at") @db.Timestamptz(6)
+  failedLoginCount Int        @default(0) @map("failed_login_count") @db.SmallInt
+  lockedUntil      DateTime?  @map("locked_until") @db.Timestamptz(6)
+  locale           String     @default("es") @db.VarChar(10)
+  deletedAt        DateTime?  @map("deleted_at") @db.Timestamptz(6)
+  createdAt        DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  avatar         MediaAsset?     @relation("UserAvatar", fields: [avatarAssetId], references: [id], onDelete: SetNull)
+  roles          UserRole[]      @relation("UserRoles")
+  rolesGranted   UserRole[]      @relation("UserRoleGrantedBy")
+  sessions       Session[]
+  authTokens     AuthToken[]
+  auditLogs      AdminAuditLog[]
+  favorites      Favorite[]
+  watchHistory   WatchHistory[]
+  uploadedAssets MediaAsset[]    @relation("MediaAssetUploadedBy")
+
+  dramasCreated     Drama[]              @relation("DramaCreatedBy")
+  dramasUpdated     Drama[]              @relation("DramaUpdatedBy")
+  episodesCreated   Episode[]            @relation("EpisodeCreatedBy")
+  episodesUpdated   Episode[]            @relation("EpisodeUpdatedBy")
+  featuredCreated   FeaturedItem[]
+  sourcesCreated    VideoSource[]        @relation("VideoSourceCreatedBy")
+  sourcesUpdated    VideoSource[]        @relation("VideoSourceUpdatedBy")
+  jobsRequested     VideoProcessingJob[]
+  adSettingsUpdated AdSetting[]
+  adImportsStarted  AdReportImport[]
+  settingsUpdated   Setting[]
+
+  @@index([status, createdAt])
+  @@map("users")
+}
+
+model Role {
+  id          Int      @id @default(autoincrement()) @db.SmallInt
+  key         String   @unique @db.VarChar(50)
+  name        String   @db.VarChar(80)
+  description String?
+  isSystem    Boolean  @default(false) @map("is_system")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  permissions RolePermission[]
+  users       UserRole[]
+
+  @@map("roles")
+}
+
+model Permission {
+  id          Int      @id @default(autoincrement()) @db.SmallInt
+  key         String   @unique @db.VarChar(80)
+  module      String   @db.VarChar(40)
+  description String?
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  roles RolePermission[]
+
+  @@map("permissions")
+}
+
+model RolePermission {
+  roleId       Int @map("role_id") @db.SmallInt
+  permissionId Int @map("permission_id") @db.SmallInt
+
+  role       Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+  @@index([permissionId])
+  @@map("role_permissions")
+}
+
+model UserRole {
+  userId    String   @map("user_id") @db.Uuid
+  roleId    Int      @map("role_id") @db.SmallInt
+  grantedBy String?  @map("granted_by") @db.Uuid
+  grantedAt DateTime @default(now()) @map("granted_at") @db.Timestamptz(6)
+
+  user       User  @relation("UserRoles", fields: [userId], references: [id], onDelete: Cascade)
+  role       Role  @relation(fields: [roleId], references: [id], onDelete: Restrict)
+  grantedBy_ User? @relation("UserRoleGrantedBy", fields: [grantedBy], references: [id], onDelete: SetNull)
+
+  @@id([userId, roleId])
+  @@index([roleId])
+  @@map("user_roles")
+}
+
+model Session {
+  id            String      @id @default(uuid(7)) @db.Uuid
+  userId        String      @map("user_id") @db.Uuid
+  tokenHash     Bytes       @unique @map("token_hash")
+  kind          SessionKind
+  expiresAt     DateTime    @map("expires_at") @db.Timestamptz(6)
+  idleExpiresAt DateTime?   @map("idle_expires_at") @db.Timestamptz(6)
+  lastSeenAt    DateTime    @default(now()) @map("last_seen_at") @db.Timestamptz(6)
+  ip            String?     @db.Inet
+  userAgent     String?     @map("user_agent")
+  revokedAt     DateTime?   @map("revoked_at") @db.Timestamptz(6)
+  createdAt     DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, revokedAt])
+  @@index([expiresAt])
+  @@map("sessions")
+}
+
+model AuthToken {
+  id        String           @id @default(uuid(7)) @db.Uuid
+  userId    String           @map("user_id") @db.Uuid
+  purpose   AuthTokenPurpose
+  tokenHash Bytes            @unique @map("token_hash")
+  expiresAt DateTime         @map("expires_at") @db.Timestamptz(6)
+  usedAt    DateTime?        @map("used_at") @db.Timestamptz(6)
+  createdAt DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, purpose])
+  @@map("auth_tokens")
+}
+
+/// Solo inserción: el rol de la aplicación no tiene UPDATE ni DELETE (ver migración).
+model AdminAuditLog {
+  id             BigInt   @id @default(autoincrement())
+  occurredAt     DateTime @default(now()) @map("occurred_at") @db.Timestamptz(6)
+  actorUserId    String?  @map("actor_user_id") @db.Uuid
+  actorSessionId String?  @map("actor_session_id") @db.Uuid
+  action         String   @db.VarChar(80)
+  entityType     String   @map("entity_type") @db.VarChar(40)
+  entityId       String?  @map("entity_id")
+  before         Json?
+  after          Json?
+  ip             String?  @db.Inet
+  userAgent      String?  @map("user_agent")
+  requestId      String?  @map("request_id") @db.VarChar(64)
+
+  actor User? @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([entityType, entityId, occurredAt(sort: Desc)])
+  @@index([actorUserId, occurredAt(sort: Desc)])
+  @@index([occurredAt], type: Brin)
+  @@map("admin_audit_logs")
+}
+
+// ───────────────────────────── Contenido ─────────────────────────────
+
+model Drama {
+  id                    String                   @id @default(uuid(7)) @db.Uuid
+  slug                  String                   @unique @db.VarChar(160)
+  title                 String                   @db.VarChar(200)
+  originalTitle         String?                  @map("original_title") @db.VarChar(200)
+  synopsis              String                   @db.VarChar(600)
+  description           String?
+  countryCode           String?                  @map("country_code") @db.Char(2)
+  releaseYear           Int?                     @map("release_year") @db.SmallInt
+  orientation           VideoOrientation         @default(vertical)
+  maturity              MaturityRating           @default(all)
+  rightsHolder          String?                  @map("rights_holder") @db.VarChar(200)
+  licenseReference      String?                  @map("license_reference") @db.VarChar(120)
+  licenseExpiresAt      DateTime?                @map("license_expires_at") @db.Date
+  status                ContentStatus            @default(draft)
+  publishedAt           DateTime?                @map("published_at") @db.Timestamptz(6)
+  archivedAt            DateTime?                @map("archived_at") @db.Timestamptz(6)
+  publishedEpisodeCount Int                      @default(0) @map("published_episode_count")
+  /// Columna GENERATED ALWAYS ... STORED (título, título original y sinopsis). El dbgenerated()
+  /// repite la expresión tal como la guarda PostgreSQL para que Prisma no detecte cambios.
+  searchVector          Unsupported("tsvector")? @default(dbgenerated("((setweight(to_tsvector('spanish'::regconfig, f_unaccent((COALESCE(title, ''::character varying))::text)), 'A'::\"char\") || setweight(to_tsvector('spanish'::regconfig, f_unaccent((COALESCE(original_title, ''::character varying))::text)), 'B'::\"char\")) || setweight(to_tsvector('spanish'::regconfig, f_unaccent((COALESCE(synopsis, ''::character varying))::text)), 'C'::\"char\"))")) @map("search_vector")
+  createdById           String?                  @map("created_by") @db.Uuid
+  updatedById           String?                  @map("updated_by") @db.Uuid
+  createdAt             DateTime                 @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt             DateTime                 @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  createdBy   User?              @relation("DramaCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedBy   User?              @relation("DramaUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+  seasons     Season[]
+  genres      DramaGenre[]
+  categories  DramaCategory[]
+  images      DramaImage[]
+  featured    FeaturedItem[]
+  slugHistory DramaSlugHistory[]
+  favorites   Favorite[]
+  history     WatchHistory[]
+
+  @@index([searchVector], map: "dramas_search_idx", type: Gin)
+  @@index([publishedAt(sort: Desc)], map: "dramas_recent_idx", where: raw("status = 'published'"))
+  @@index([status, updatedAt(sort: Desc)])
+  @@index([licenseExpiresAt], map: "dramas_license_expiry_idx", where: raw("status = 'published'"))
+  @@map("dramas")
+}
+
+model DramaSlugHistory {
+  oldSlug   String   @id @map("old_slug") @db.VarChar(160)
+  dramaId   String   @map("drama_id") @db.Uuid
+  changedAt DateTime @default(now()) @map("changed_at") @db.Timestamptz(6)
+
+  drama Drama @relation(fields: [dramaId], references: [id], onDelete: Cascade)
+
+  @@index([dramaId])
+  @@map("drama_slug_history")
+}
+
+model Genre {
+  id          Int      @id @default(autoincrement()) @db.SmallInt
+  slug        String   @unique @db.VarChar(80)
+  name        String   @db.VarChar(80)
+  description String?
+  sortOrder   Int      @default(0) @map("sort_order") @db.SmallInt
+  isActive    Boolean  @default(true) @map("is_active")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  dramas DramaGenre[]
+
+  @@map("genres")
+}
+
+model Category {
+  id          Int      @id @default(autoincrement()) @db.SmallInt
+  slug        String   @unique @db.VarChar(80)
+  name        String   @db.VarChar(80)
+  description String?
+  sortOrder   Int      @default(0) @map("sort_order") @db.SmallInt
+  isActive    Boolean  @default(true) @map("is_active")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  dramas DramaCategory[]
+
+  @@map("categories")
+}
+
+model DramaGenre {
+  dramaId   String  @map("drama_id") @db.Uuid
+  genreId   Int     @map("genre_id") @db.SmallInt
+  isPrimary Boolean @default(false) @map("is_primary")
+
+  drama Drama @relation(fields: [dramaId], references: [id], onDelete: Cascade)
+  genre Genre @relation(fields: [genreId], references: [id], onDelete: Restrict)
+
+  @@id([dramaId, genreId])
+  @@unique([dramaId], map: "drama_genres_one_primary_uq", where: raw("is_primary"))
+  @@index([genreId, dramaId])
+  @@map("drama_genres")
+}
+
+model DramaCategory {
+  dramaId    String @map("drama_id") @db.Uuid
+  categoryId Int    @map("category_id") @db.SmallInt
+
+  drama    Drama    @relation(fields: [dramaId], references: [id], onDelete: Cascade)
+  category Category @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+
+  @@id([dramaId, categoryId])
+  @@index([categoryId, dramaId])
+  @@map("drama_categories")
+}
+
+model DramaImage {
+  id        String    @id @default(uuid(7)) @db.Uuid
+  dramaId   String    @map("drama_id") @db.Uuid
+  assetId   String    @map("asset_id") @db.Uuid
+  kind      ImageKind
+  position  Int       @default(0) @db.SmallInt
+  altText   String?   @map("alt_text") @db.VarChar(200)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  drama Drama      @relation(fields: [dramaId], references: [id], onDelete: Cascade)
+  asset MediaAsset @relation(fields: [assetId], references: [id], onDelete: Restrict)
+
+  @@unique([dramaId, assetId])
+  @@unique([dramaId], map: "drama_images_one_poster_uq", where: raw("kind = 'poster'"))
+  @@unique([dramaId], map: "drama_images_one_backdrop_uq", where: raw("kind = 'backdrop'"))
+  @@index([dramaId, kind, position])
+  @@index([assetId])
+  @@map("drama_images")
+}
+
+model Season {
+  id           String        @id @default(uuid(7)) @db.Uuid
+  dramaId      String        @map("drama_id") @db.Uuid
+  seasonNumber Int           @map("season_number") @db.SmallInt
+  /// Único (drama_id, sort_order) DEFERRABLE: la migración SQL lo convierte en restricción diferible.
+  sortOrder    Int           @map("sort_order") @db.SmallInt
+  title        String?       @db.VarChar(200)
+  synopsis     String?
+  status       ContentStatus @default(draft)
+  publishedAt  DateTime?     @map("published_at") @db.Timestamptz(6)
+  createdAt    DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  drama    Drama     @relation(fields: [dramaId], references: [id], onDelete: Cascade)
+  episodes Episode[]
+
+  @@unique([dramaId, seasonNumber])
+  @@unique([dramaId, sortOrder], map: "seasons_sort_uq")
+  @@unique([id, dramaId], map: "seasons_id_drama_uq")
+  @@map("seasons")
+}
+
+model Episode {
+  id               String        @id @default(uuid(7)) @db.Uuid
+  seasonId         String        @map("season_id") @db.Uuid
+  /// Desnormalizado; la FK compuesta (season_id, drama_id) garantiza que coincide con la temporada.
+  dramaId          String        @map("drama_id") @db.Uuid
+  episodeNumber    Int           @map("episode_number") @db.SmallInt
+  title            String?       @db.VarChar(200)
+  synopsis         String?
+  durationSeconds  Int?          @map("duration_seconds")
+  thumbnailAssetId String?       @map("thumbnail_asset_id") @db.Uuid
+  status           ContentStatus @default(draft)
+  publishedAt      DateTime?     @map("published_at") @db.Timestamptz(6)
+  createdById      String?       @map("created_by") @db.Uuid
+  updatedById      String?       @map("updated_by") @db.Uuid
+  createdAt        DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  season    Season         @relation(fields: [seasonId, dramaId], references: [id, dramaId], onDelete: Restrict, map: "episodes_season_drama_fkey")
+  thumbnail MediaAsset?    @relation("EpisodeThumbnail", fields: [thumbnailAssetId], references: [id], onDelete: SetNull)
+  createdBy User?          @relation("EpisodeCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedBy User?          @relation("EpisodeUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+  sources   VideoSource[]
+  history   WatchHistory[]
+
+  @@unique([seasonId, episodeNumber])
+  @@index([dramaId, status])
+  @@index([seasonId, episodeNumber], map: "episodes_published_idx", where: raw("status = 'published'"))
+  @@map("episodes")
+}
+
+model FeaturedItem {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  placement   String    @db.VarChar(40)
+  dramaId     String    @map("drama_id") @db.Uuid
+  position    Int       @db.SmallInt
+  startsAt    DateTime  @default(now()) @map("starts_at") @db.Timestamptz(6)
+  endsAt      DateTime? @map("ends_at") @db.Timestamptz(6)
+  createdById String?   @map("created_by") @db.Uuid
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  drama     Drama @relation(fields: [dramaId], references: [id], onDelete: Cascade)
+  createdBy User? @relation(fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@unique([placement, dramaId])
+  @@index([placement, position])
+  @@map("featured_items")
+}
+
+// ───────────────────────────── Multimedia ─────────────────────────────
+
+model StorageProvider {
+  id             Int      @id @default(autoincrement()) @db.SmallInt
+  key            String   @unique @db.VarChar(40)
+  kind           String   @db.VarChar(30)
+  endpoint       String   @db.VarChar(300)
+  region         String?  @db.VarChar(40)
+  bucket         String   @db.VarChar(100)
+  publicBaseUrl  String   @map("public_base_url") @db.VarChar(300)
+  urlSigning     String   @default("none") @map("url_signing") @db.VarChar(30)
+  /// Nombre del prefijo de las variables de entorno con las credenciales. Nunca el valor.
+  credentialsRef String   @map("credentials_ref") @db.VarChar(100)
+  isDefault      Boolean  @default(false) @map("is_default")
+  isActive       Boolean  @default(true) @map("is_active")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  files MediaFile[]
+
+  @@unique([isDefault], map: "storage_providers_one_default_uq", where: raw("is_default"))
+  @@map("storage_providers")
+}
+
+model MediaAsset {
+  id               String      @id @default(uuid(7)) @db.Uuid
+  kind             MediaKind
+  status           MediaStatus @default(pending_upload)
+  originalFilename String?     @map("original_filename") @db.VarChar(255)
+  width            Int?
+  height           Int?
+  durationSeconds  Decimal?    @map("duration_seconds") @db.Decimal(10, 3)
+  errorMessage     String?     @map("error_message")
+  uploadedById     String?     @map("uploaded_by") @db.Uuid
+  readyAt          DateTime?   @map("ready_at") @db.Timestamptz(6)
+  deletedAt        DateTime?   @map("deleted_at") @db.Timestamptz(6)
+  createdAt        DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime    @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  uploadedBy    User?                @relation("MediaAssetUploadedBy", fields: [uploadedById], references: [id], onDelete: SetNull)
+  files         MediaFile[]
+  jobs          VideoProcessingJob[]
+  dramaImages   DramaImage[]
+  episodeThumbs Episode[]            @relation("EpisodeThumbnail")
+  userAvatars   User[]               @relation("UserAvatar")
+  reportImports AdReportImport[]
+
+  @@index([status, createdAt])
+  @@index([kind, createdAt(sort: Desc)])
+  @@map("media_assets")
+}
+
+model MediaFile {
+  id                String        @id @default(uuid(7)) @db.Uuid
+  assetId           String        @map("asset_id") @db.Uuid
+  storageProviderId Int           @map("storage_provider_id") @db.SmallInt
+  role              MediaFileRole
+  objectKey         String        @map("object_key") @db.VarChar(500)
+  mimeType          String        @map("mime_type") @db.VarChar(100)
+  format            String        @db.VarChar(20)
+  sizeBytes         BigInt?       @map("size_bytes")
+  checksumSha256    String?       @map("checksum_sha256") @db.Char(64)
+  width             Int?
+  height            Int?
+  bitrateKbps       Int?          @map("bitrate_kbps")
+  codec             String?       @db.VarChar(30)
+  isPublic          Boolean       @default(false) @map("is_public")
+  createdAt         DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  asset   MediaAsset      @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  storage StorageProvider @relation(fields: [storageProviderId], references: [id], onDelete: Restrict)
+  sources VideoSource[]
+
+  @@unique([storageProviderId, objectKey])
+  @@unique([assetId], map: "media_files_one_original_uq", where: raw("role = 'original'"))
+  @@unique([assetId], map: "media_files_one_hls_master_uq", where: raw("role = 'hls_master'"))
+  @@unique([assetId, height], map: "media_files_hls_variant_uq", where: raw("role = 'hls_variant'"))
+  @@map("media_files")
+}
+
+model VideoProcessingJob {
+  id            String            @id @default(uuid(7)) @db.Uuid
+  assetId       String            @map("asset_id") @db.Uuid
+  jobType       ProcessingJobType @map("job_type")
+  status        JobStatus         @default(queued)
+  attempts      Int               @default(0) @db.SmallInt
+  progress      Int?              @db.SmallInt
+  queueJobId    String?           @map("queue_job_id") @db.VarChar(100)
+  errorMessage  String?           @map("error_message")
+  requestedById String?           @map("requested_by") @db.Uuid
+  queuedAt      DateTime          @default(now()) @map("queued_at") @db.Timestamptz(6)
+  startedAt     DateTime?         @map("started_at") @db.Timestamptz(6)
+  finishedAt    DateTime?         @map("finished_at") @db.Timestamptz(6)
+
+  asset       MediaAsset @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  requestedBy User?      @relation(fields: [requestedById], references: [id], onDelete: SetNull)
+
+  @@unique([assetId, jobType], map: "video_processing_jobs_one_active_uq", where: raw("status = ANY (ARRAY['queued'::job_status, 'running'::job_status])"))
+  @@index([status, queuedAt])
+  @@index([assetId, queuedAt(sort: Desc)])
+  @@map("video_processing_jobs")
+}
+
+/// Fuente de reproducción de un capítulo: externa (URL https) o propia (archivo).
+/// La coherencia tipo↔campos la garantiza el CHECK video_sources_kind_ck (migración SQL).
+model VideoSource {
+  id            String          @id @default(uuid(7)) @db.Uuid
+  episodeId     String          @map("episode_id") @db.Uuid
+  sourceType    VideoSourceType @map("source_type")
+  provider      String          @db.VarChar(40)
+  sourceUrl     String?         @map("source_url") @db.VarChar(2048)
+  mediaFileId   String?         @map("media_file_id") @db.Uuid
+  format        VideoFormat
+  quality       String          @default("auto") @db.VarChar(10)
+  label         String?         @db.VarChar(40)
+  isActive      Boolean         @default(true) @map("is_active")
+  /// Único (episode_id, priority) DEFERRABLE: la migración SQL lo convierte en restricción diferible.
+  priority      Int             @db.SmallInt
+  lastCheckedAt DateTime?       @map("last_checked_at") @db.Timestamptz(6)
+  lastErrorAt   DateTime?       @map("last_error_at") @db.Timestamptz(6)
+  createdById   String?         @map("created_by") @db.Uuid
+  updatedById   String?         @map("updated_by") @db.Uuid
+  createdAt     DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime        @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  episode   Episode    @relation(fields: [episodeId], references: [id], onDelete: Cascade)
+  mediaFile MediaFile? @relation(fields: [mediaFileId], references: [id], onDelete: Restrict)
+  createdBy User?      @relation("VideoSourceCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedBy User?      @relation("VideoSourceUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+
+  @@unique([episodeId, priority], map: "video_sources_priority_uq")
+  @@unique([episodeId, sourceUrl], map: "video_sources_ext_uq", where: raw("source_url IS NOT NULL"))
+  @@unique([episodeId, mediaFileId], map: "video_sources_own_uq", where: raw("media_file_id IS NOT NULL"))
+  @@index([episodeId, priority], map: "video_sources_play_idx", where: raw("is_active"))
+  @@index([mediaFileId])
+  @@map("video_sources")
+}
+
+// ───────────────────────────── Biblioteca del usuario ─────────────────────────────
+
+model Favorite {
+  userId    String   @map("user_id") @db.Uuid
+  dramaId   String   @map("drama_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  drama Drama @relation(fields: [dramaId], references: [id], onDelete: Cascade)
+
+  @@id([userId, dramaId])
+  @@index([userId, createdAt(sort: Desc)])
+  @@index([dramaId])
+  @@map("favorites")
+}
+
+/// Estado del usuario por capítulo (no un registro de cada reproducción).
+model WatchHistory {
+  userId          String   @map("user_id") @db.Uuid
+  episodeId       String   @map("episode_id") @db.Uuid
+  dramaId         String   @map("drama_id") @db.Uuid
+  positionSeconds Int      @map("position_seconds")
+  durationSeconds Int      @map("duration_seconds")
+  completed       Boolean  @default(false)
+  watchCount      Int      @default(1) @map("watch_count")
+  firstWatchedAt  DateTime @default(now()) @map("first_watched_at") @db.Timestamptz(6)
+  lastWatchedAt   DateTime @default(now()) @map("last_watched_at") @db.Timestamptz(6)
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  episode Episode @relation(fields: [episodeId], references: [id], onDelete: Cascade)
+  drama   Drama   @relation(fields: [dramaId], references: [id], onDelete: Cascade)
+
+  @@id([userId, episodeId])
+  @@index([userId, lastWatchedAt(sort: Desc)])
+  @@index([userId, dramaId, lastWatchedAt(sort: Desc)])
+  @@index([episodeId])
+  @@index([dramaId])
+  @@map("watch_history")
+}
+
+// ───────────────────────────── Reproducción y estadísticas ─────────────────────────────
+// Las tablas de eventos están particionadas por mes (migración SQL) y no tienen FKs a propósito.
+
+model PlaybackSession {
+  id                     String         @default(uuid(7)) @db.Uuid
+  startedAt              DateTime       @default(now()) @map("started_at") @db.Timestamptz(6)
+  episodeId              String         @map("episode_id") @db.Uuid
+  dramaId                String         @map("drama_id") @db.Uuid
+  sourceId               String?        @map("source_id") @db.Uuid
+  userId                 String?        @map("user_id") @db.Uuid
+  viewerKey              String         @map("viewer_key") @db.Uuid
+  platform               ClientPlatform
+  countryCode            String?        @map("country_code") @db.Char(2)
+  startPositionSeconds   Int            @default(0) @map("start_position_seconds")
+  maxPositionSeconds     Int            @default(0) @map("max_position_seconds")
+  watchedSeconds         Int            @default(0) @map("watched_seconds")
+  episodeDurationSeconds Int            @map("episode_duration_seconds")
+  qualified              Boolean        @default(false)
+  completed              Boolean        @default(false)
+  isRepeat               Boolean        @default(false) @map("is_repeat")
+  adBreakId              String?        @map("ad_break_id") @db.Uuid
+  lastHeartbeatAt        DateTime       @default(now()) @map("last_heartbeat_at") @db.Timestamptz(6)
+  endedAt                DateTime?      @map("ended_at") @db.Timestamptz(6)
+  aggregatedAt           DateTime?      @map("aggregated_at") @db.Timestamptz(6)
+
+  @@id([id, startedAt])
+  @@index([startedAt], type: Brin)
+  @@index([episodeId, startedAt])
+  @@index([viewerKey, episodeId, startedAt(sort: Desc)])
+  @@index([aggregatedAt], map: "playback_sessions_pending_agg_idx", where: raw("aggregated_at IS NULL"))
+  @@map("playback_sessions")
+}
+
+model PlaybackEvent {
+  id              String            @default(uuid(7)) @db.Uuid
+  occurredAt      DateTime          @default(now()) @map("occurred_at") @db.Timestamptz(6)
+  sessionId       String            @map("session_id") @db.Uuid
+  episodeId       String            @map("episode_id") @db.Uuid
+  sourceId        String?           @map("source_id") @db.Uuid
+  eventType       PlaybackEventType @map("event_type")
+  positionSeconds Int?              @map("position_seconds")
+  errorCode       String?           @map("error_code") @db.VarChar(60)
+  detail          Json?
+
+  @@id([id, occurredAt])
+  @@index([sessionId])
+  @@index([occurredAt], type: Brin)
+  @@index([sourceId, occurredAt], map: "playback_events_source_errors_idx", where: raw("event_type = 'source_error'"))
+  @@map("playback_events")
+}
+
+model ViewerDailyActivity {
+  day       DateTime @db.Date
+  viewerKey String   @map("viewer_key") @db.Uuid
+  userId    String?  @map("user_id") @db.Uuid
+  views     Int      @default(0)
+
+  @@id([day, viewerKey])
+  @@map("viewer_daily_activity")
+}
+
+/// Agregado diario por capítulo.
+model DailyStatistic {
+  day             DateTime @db.Date
+  episodeId       String   @map("episode_id") @db.Uuid
+  dramaId         String   @map("drama_id") @db.Uuid
+  starts          Int      @default(0)
+  qualifiedViews  Int      @default(0) @map("qualified_views")
+  registeredViews Int      @default(0) @map("registered_views")
+  guestViews      Int      @default(0) @map("guest_views")
+  repeatViews     Int      @default(0) @map("repeat_views")
+  uniqueViewers   Int      @default(0) @map("unique_viewers")
+  completions     Int      @default(0)
+  watchedSeconds  BigInt   @default(0) @map("watched_seconds")
+  sourceErrors    Int      @default(0) @map("source_errors")
+
+  @@id([day, episodeId])
+  @@index([dramaId, day])
+  @@map("daily_statistics")
+}
+
+model DailyDramaStatistic {
+  day             DateTime @db.Date
+  dramaId         String   @map("drama_id") @db.Uuid
+  starts          Int      @default(0)
+  qualifiedViews  Int      @default(0) @map("qualified_views")
+  registeredViews Int      @default(0) @map("registered_views")
+  guestViews      Int      @default(0) @map("guest_views")
+  repeatViews     Int      @default(0) @map("repeat_views")
+  uniqueViewers   Int      @default(0) @map("unique_viewers")
+  completions     Int      @default(0)
+  watchedSeconds  BigInt   @default(0) @map("watched_seconds")
+
+  @@id([day, dramaId])
+  @@index([day, qualifiedViews(sort: Desc)])
+  @@map("daily_drama_statistics")
+}
+
+model DailyPlatformStatistic {
+  day            DateTime @id @db.Date
+  activeViewers  Int      @default(0) @map("active_viewers")
+  activeUsers    Int      @default(0) @map("active_users")
+  newUsers       Int      @default(0) @map("new_users")
+  qualifiedViews Int      @default(0) @map("qualified_views")
+  guestViews     Int      @default(0) @map("guest_views")
+  completions    Int      @default(0)
+  watchedSeconds BigInt   @default(0) @map("watched_seconds")
+
+  @@map("daily_platform_statistics")
+}
+
+model PeriodPlatformStatistic {
+  period         StatsPeriod
+  periodStart    DateTime    @map("period_start") @db.Date
+  activeViewers  Int         @default(0) @map("active_viewers")
+  activeUsers    Int         @default(0) @map("active_users")
+  qualifiedViews Int         @default(0) @map("qualified_views")
+  watchedSeconds BigInt      @default(0) @map("watched_seconds")
+  completions    Int         @default(0)
+
+  @@id([period, periodStart])
+  @@map("period_platform_statistics")
+}
+
+// ───────────────────────────── Publicidad ─────────────────────────────
+
+model AdProvider {
+  id                   Int              @id @default(autoincrement()) @db.SmallInt
+  key                  String           @unique @db.VarChar(40)
+  name                 String           @db.VarChar(80)
+  status               AdProviderStatus @default(draft)
+  /// Solo datos públicos (IDs de publisher, etc.). Validado por el esquema Zod del proveedor.
+  publicConfig         Json             @default("{}") @map("public_config")
+  /// Nombre de la variable de entorno del token de informes. Nunca el valor.
+  credentialsRef       String?          @map("credentials_ref") @db.VarChar(100)
+  supportsReportingApi Boolean          @default(false) @map("supports_reporting_api")
+  notes                String?
+  createdAt            DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  units   AdUnit[]
+  imports AdReportImport[]
+  reports AdProviderReport[]
+
+  @@map("ad_providers")
+}
+
+model AdUnit {
+  id         String         @id @default(uuid(7)) @db.Uuid
+  providerId Int            @map("provider_id") @db.SmallInt
+  key        String         @unique @db.VarChar(60)
+  name       String         @db.VarChar(100)
+  format     AdFormat
+  platform   ClientPlatform
+  /// ID de la unidad del proveedor o URL del tag VAST.
+  unitRef    String         @map("unit_ref") @db.VarChar(2048)
+  sizes      Json?
+  isActive   Boolean        @default(true) @map("is_active")
+  createdAt  DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt  DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  provider   AdProvider         @relation(fields: [providerId], references: [id], onDelete: Restrict)
+  placements AdPlacementUnit[]
+  reports    AdProviderReport[]
+
+  @@index([providerId, isActive])
+  @@map("ad_units")
+}
+
+model AdPlacement {
+  id             Int             @id @default(autoincrement()) @db.SmallInt
+  key            String          @unique @db.VarChar(40)
+  name           String          @db.VarChar(80)
+  kind           AdPlacementKind
+  allowedFormats AdFormat[]      @map("allowed_formats")
+  isActive       Boolean         @default(false) @map("is_active")
+  description    String?
+  createdAt      DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime        @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  units AdPlacementUnit[]
+
+  @@map("ad_placements")
+}
+
+model AdPlacementUnit {
+  placementId Int     @map("placement_id") @db.SmallInt
+  adUnitId    String  @map("ad_unit_id") @db.Uuid
+  /// Único (placement_id, priority) DEFERRABLE: la migración SQL lo convierte en restricción diferible.
+  priority    Int     @db.SmallInt
+  isActive    Boolean @default(true) @map("is_active")
+
+  placement AdPlacement @relation(fields: [placementId], references: [id], onDelete: Cascade)
+  adUnit    AdUnit      @relation(fields: [adUnitId], references: [id], onDelete: Restrict)
+
+  @@id([placementId, adUnitId])
+  @@unique([placementId, priority], map: "ad_placement_units_priority_uq")
+  @@index([adUnitId])
+  @@map("ad_placement_units")
+}
+
+/// Configuración global de publicidad: una sola fila (id = 1).
+model AdSetting {
+  id                      Int               @id @default(1) @db.SmallInt
+  adsEnabled              Boolean           @default(false) @map("ads_enabled")
+  episodesPerBreak        Int               @default(3) @map("episodes_per_break") @db.SmallInt
+  countRule               AdCountRule       @default(qualified) @map("count_rule")
+  sessionIdleMinutes      Int               @default(30) @map("session_idle_minutes") @db.SmallInt
+  returnBehavior          AdReturnBehavior  @default(new_cycle) @map("return_behavior")
+  persistentTtlHours      Int               @default(24) @map("persistent_ttl_hours") @db.SmallInt
+  onFailure               AdFailureBehavior @default(retry_next_transition) @map("on_failure")
+  maxAttemptsPerCycle     Int               @default(2) @map("max_attempts_per_cycle") @db.SmallInt
+  minSecondsBetweenBreaks Int               @default(300) @map("min_seconds_between_breaks")
+  breakTimeoutSeconds     Int               @default(8) @map("break_timeout_seconds") @db.SmallInt
+  noFillBehavior          AdNoFillBehavior  @default(continue) @map("no_fill_behavior")
+  updatedById             String?           @map("updated_by") @db.Uuid
+  updatedAt               DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  updatedBy User? @relation(fields: [updatedById], references: [id], onDelete: SetNull)
+
+  @@map("ad_settings")
+}
+
+model AdBreak {
+  id               String         @default(uuid(7)) @db.Uuid
+  createdAt        DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  viewerKey        String         @map("viewer_key") @db.Uuid
+  userId           String?        @map("user_id") @db.Uuid
+  adSessionId      String         @map("ad_session_id") @db.Uuid
+  platform         ClientPlatform
+  placementId      Int            @map("placement_id") @db.SmallInt
+  triggerEpisodeId String         @map("trigger_episode_id") @db.Uuid
+  dramaId          String         @map("drama_id") @db.Uuid
+  counterValue     Int            @map("counter_value") @db.SmallInt
+  attemptNumber    Int            @default(1) @map("attempt_number") @db.SmallInt
+  status           AdBreakStatus  @default(pending)
+  servedUnitId     String?        @map("served_unit_id") @db.Uuid
+  attempts         Int            @default(0) @db.SmallInt
+  resolvedAt       DateTime?      @map("resolved_at") @db.Timestamptz(6)
+
+  @@id([id, createdAt])
+  @@index([viewerKey, createdAt(sort: Desc)], map: "ad_breaks_pending_idx", where: raw("status = 'pending'"))
+  @@index([createdAt], type: Brin)
+  @@map("ad_breaks")
+}
+
+/// Eventos registrados internamente: no son impresiones facturables ni ingresos.
+model AdEvent {
+  /// Generado por el cliente: permite descartar reenvíos.
+  id          String         @db.Uuid
+  occurredAt  DateTime       @default(now()) @map("occurred_at") @db.Timestamptz(6)
+  adBreakId   String?        @map("ad_break_id") @db.Uuid
+  placementId Int            @map("placement_id") @db.SmallInt
+  adUnitId    String?        @map("ad_unit_id") @db.Uuid
+  providerId  Int?           @map("provider_id") @db.SmallInt
+  platform    ClientPlatform
+  eventType   AdEventType    @map("event_type")
+  viewerKey   String         @map("viewer_key") @db.Uuid
+  userId      String?        @map("user_id") @db.Uuid
+  pageType    String?        @map("page_type") @db.VarChar(30)
+  errorCode   String?        @map("error_code") @db.VarChar(60)
+
+  @@id([id, occurredAt])
+  @@index([occurredAt], type: Brin)
+  @@index([providerId, eventType, occurredAt])
+  @@index([adBreakId])
+  @@map("ad_events")
+}
+
+model DailyAdStatistic {
+  day             DateTime       @db.Date
+  providerId      Int            @map("provider_id") @db.SmallInt
+  placementId     Int            @map("placement_id") @db.SmallInt
+  adUnitId        String         @map("ad_unit_id") @db.Uuid
+  platform        ClientPlatform
+  breaksIssued    Int            @default(0) @map("breaks_issued")
+  breaksCompleted Int            @default(0) @map("breaks_completed")
+  requests        Int            @default(0)
+  fills           Int            @default(0)
+  impressions     Int            @default(0)
+  starts          Int            @default(0)
+  completions     Int            @default(0)
+  skips           Int            @default(0)
+  clicks          Int            @default(0)
+  noFills         Int            @default(0) @map("no_fills")
+  errors          Int            @default(0)
+  timeouts        Int            @default(0)
+  blocked         Int            @default(0)
+
+  @@id([day, providerId, placementId, adUnitId, platform])
+  @@index([providerId, day])
+  @@map("daily_ad_statistics")
+}
+
+model AdReportImport {
+  id           String       @id @default(uuid(7)) @db.Uuid
+  providerId   Int          @map("provider_id") @db.SmallInt
+  source       ReportSource
+  periodStart  DateTime     @map("period_start") @db.Date
+  periodEnd    DateTime     @map("period_end") @db.Date
+  status       JobStatus    @default(queued)
+  rowsImported Int?         @map("rows_imported")
+  errorMessage String?      @map("error_message")
+  fileAssetId  String?      @map("file_asset_id") @db.Uuid
+  startedById  String?      @map("started_by") @db.Uuid
+  startedAt    DateTime     @default(now()) @map("started_at") @db.Timestamptz(6)
+  finishedAt   DateTime?    @map("finished_at") @db.Timestamptz(6)
+
+  provider  AdProvider         @relation(fields: [providerId], references: [id], onDelete: Restrict)
+  fileAsset MediaAsset?        @relation(fields: [fileAssetId], references: [id], onDelete: SetNull)
+  startedBy User?              @relation(fields: [startedById], references: [id], onDelete: SetNull)
+  reports   AdProviderReport[]
+
+  @@index([providerId, startedAt(sort: Desc)])
+  @@map("ad_report_imports")
+}
+
+/// Métricas OFICIALES del proveedor. Única tabla con ingresos.
+model AdProviderReport {
+  id              String   @id @default(uuid(7)) @db.Uuid
+  providerId      Int      @map("provider_id") @db.SmallInt
+  day             DateTime @db.Date
+  externalUnitKey String   @map("external_unit_key") @db.VarChar(200)
+  adUnitId        String?  @map("ad_unit_id") @db.Uuid
+  impressions     BigInt   @default(0)
+  clicks          BigInt   @default(0)
+  revenue         Decimal  @default(0) @db.Decimal(14, 6)
+  currency        String   @db.Char(3)
+  importId        String   @map("import_id") @db.Uuid
+  raw             Json?
+
+  provider AdProvider     @relation(fields: [providerId], references: [id], onDelete: Restrict)
+  adUnit   AdUnit?        @relation(fields: [adUnitId], references: [id], onDelete: SetNull)
+  import   AdReportImport @relation(fields: [importId], references: [id], onDelete: Restrict)
+
+  @@unique([providerId, day, externalUnitKey])
+  @@index([adUnitId])
+  @@index([importId])
+  @@map("ad_provider_reports")
+}
+
+// ───────────────────────────── Sistema ─────────────────────────────
+
+model Setting {
+  key         String   @id @db.VarChar(100)
+  /// Cada clave tiene su esquema Zod en el código.
+  value       Json
+  isPublic    Boolean  @default(false) @map("is_public")
+  description String?
+  updatedById String?  @map("updated_by") @db.Uuid
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  updatedBy User? @relation(fields: [updatedById], references: [id], onDelete: SetNull)
+
+  @@map("settings")
+}

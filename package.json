@@ -1,0 +1,25 @@
+{
+  "name": "tramia",
+  "private": true,
+  "description": "Plataforma de dramas: monorepo (web, admin, api, paquetes compartidos)",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "db:generate": "npm run generate -w @tramia/db",
+    "db:migrate": "npm run migrate:dev -w @tramia/db",
+    "db:seed": "npm run seed -w @tramia/db",
+    "db:test": "npm run test -w @tramia/db",
+    "typecheck": "npm run typecheck --workspaces --if-present"
+  },
+  "allowScripts": {
+    "prisma@7.10.1": true,
+    "@prisma/engines@7.10.1": true,
+    "argon2@0.45.3": true,
+    "esbuild@0.28.2": true
+  }
+}
